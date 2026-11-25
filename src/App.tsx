@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { MarketProvider, useMarket } from './context/MarketContext';
 import { Navbar } from './components/Navbar';
 import { HomeView } from './components/HomeView';
@@ -9,6 +9,7 @@ import { AdminDashboard } from './components/AdminDashboard';
 import { ListingDetailModal } from './components/ListingDetailModal';
 import { PublishListingModal } from './components/PublishListingModal';
 import { PaymentModal } from './components/PaymentModal';
+import { PublicationPaymentModal } from './components/PublicationPaymentModal';
 import { ReportModal } from './components/ReportModal';
 import { AndroidDeviceSimulator } from './components/AndroidDeviceSimulator';
 import { AuthModal } from './components/AuthModal';
@@ -21,12 +22,17 @@ const MainAppContent: React.FC = () => {
     setCurrentView, 
     deviceMode,
     trackListingView,
-    currentUser
+    currentUser,
+    listings,
   } = useMarket();
 
   // Modals state
   const [selectedListing, setSelectedListing] = useState<Listing | null>(null);
   const [checkoutListing, setCheckoutListing] = useState<Listing | null>(null);
+  const [publicationPaymentState, setPublicationPaymentState] = useState<{
+    listing: Listing;
+    recordId: string | null;
+  } | null>(null);
   const [reportingListing, setReportingListing] = useState<Listing | null>(null);
   const [isPublishModalOpen, setIsPublishModalOpen] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
@@ -40,6 +46,27 @@ const MainAppContent: React.FC = () => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3500);
   };
+
+  // Handle SasPay hosted checkout return_url (?saspay_payment=...&listing=...)
+  useEffect(() => {
+    if (!currentUser || listings.length === 0) return;
+    const params = new URLSearchParams(window.location.search);
+    const recordId = params.get('saspay_payment');
+    const listingId = params.get('listing');
+    if (!recordId || !listingId) return;
+
+    const targetListing = listings.find((l) => l.id === listingId);
+    if (!targetListing) return;
+
+    setCurrentView('vendor_dashboard');
+    setPublicationPaymentState({ listing: targetListing, recordId });
+
+    params.delete('saspay_payment');
+    params.delete('listing');
+    const remaining = params.toString();
+    const nextUrl = `${window.location.pathname}${remaining ? `?${remaining}` : ''}${window.location.hash}`;
+    window.history.replaceState({}, '', nextUrl);
+  }, [currentUser, listings, setCurrentView]);
 
   const handleOpenListingDetail = (listing: Listing) => {
     trackListingView(listing.id);
@@ -226,6 +253,22 @@ const MainAppContent: React.FC = () => {
             showToast('Votre annonce a été soumise avec succès ! Vous êtes dans votre espace personnel.');
             setCurrentView('vendor_dashboard');
           }}
+          onPayListing={(listing) => {
+            setIsPublishModalOpen(false);
+            setCurrentView('vendor_dashboard');
+            setPublicationPaymentState({ listing, recordId: null });
+          }}
+        />
+      )}
+
+      {publicationPaymentState && (
+        <PublicationPaymentModal
+          listing={publicationPaymentState.listing}
+          initialRecordId={publicationPaymentState.recordId}
+          onClose={() => setPublicationPaymentState(null)}
+          onPaid={() =>
+            showToast('Paiement SasPay confirmé ! Annonce transmise à l’administrateur pour validation.')
+          }
         />
       )}
 

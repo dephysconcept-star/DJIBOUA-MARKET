@@ -173,6 +173,71 @@ interface MarketContextType {
     receiptUrl: string,
     receiptName: string
   ) => Promise<Listing>;
+  getSasPayConfig: () => Promise<{
+    configured: boolean;
+    keyMode: 'sandbox' | 'live' | 'unconfigured';
+    webhookConfigured: boolean;
+    appUrlConfigured: boolean;
+    plans: { days: number; label: string; amount: number; description: string }[];
+    rates: unknown;
+  }>;
+  initiateListingPayment: (
+    listingId: string,
+    payload: {
+      planDays: number;
+      flow: 'checkout' | 'softpay';
+      network?: string;
+      country?: string;
+      customerName?: string;
+      customerEmail?: string;
+      customerPhone?: string;
+      otp?: string;
+    }
+  ) => Promise<{
+    paymentRecord: {
+      recordId: string;
+      listingId: string;
+      flow: 'checkout' | 'softpay';
+      planDays: number;
+      amountInt: number;
+      amountDecimal: string;
+      currency: string;
+      checkoutUrl?: string | null;
+      status: string;
+    };
+    checkoutUrl: string | null;
+    saspayStatus: string;
+    otpRequired: boolean;
+  }>;
+  verifyListingPayment: (recordId: string) => Promise<{
+    recordId?: string;
+    checkoutUrl?: string | null;
+    flow?: 'checkout' | 'softpay';
+    status: string;
+    delivered: boolean;
+    listing: Listing | null;
+    charged?: string;
+    netAmount?: string;
+    currency?: string;
+  }>;
+  confirmListingPaymentOtp: (
+    recordId: string,
+    otp: string
+  ) => Promise<{ status: string; delivered: boolean; listing?: Listing | null }>;
+  retryListingPayment: (recordId: string) => Promise<{
+    checkoutUrl: string | null;
+    saspayStatus: string;
+  }>;
+  checkAdminSasPayHealth: () => Promise<{
+    configured: boolean;
+    keyMode: 'sandbox' | 'live' | 'unconfigured';
+    webhookConfigured: boolean;
+    appUrl: string;
+    countriesOk: boolean;
+    countriesCount: number;
+    ratesOk: boolean;
+    ratesError: string | null;
+  }>;
   rejectListing: (id: string, reason: string) => Promise<void>;
   suspendListing: (id: string, reason: string) => Promise<void>;
   trackListingView: (id: string) => Promise<void>;
@@ -936,6 +1001,110 @@ export const MarketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return listing;
   };
 
+  const getSasPayConfig = async () => {
+    return apiFetch<{
+      configured: boolean;
+      keyMode: 'sandbox' | 'live' | 'unconfigured';
+      webhookConfigured: boolean;
+      appUrlConfigured: boolean;
+      plans: { days: number; label: string; amount: number; description: string }[];
+      rates: unknown;
+    }>('/api/saspay/config');
+  };
+
+  const initiateListingPayment = async (
+    listingId: string,
+    payload: {
+      planDays: number;
+      flow: 'checkout' | 'softpay';
+      network?: string;
+      country?: string;
+      customerName?: string;
+      customerEmail?: string;
+      customerPhone?: string;
+      otp?: string;
+    }
+  ) => {
+    const res = await apiFetch<{
+      paymentRecord: {
+        recordId: string;
+        listingId: string;
+        flow: 'checkout' | 'softpay';
+        planDays: number;
+        amountInt: number;
+        amountDecimal: string;
+        currency: string;
+        checkoutUrl?: string | null;
+        status: string;
+      };
+      checkoutUrl: string | null;
+      saspayStatus: string;
+      otpRequired: boolean;
+    }>(`/api/listings/${encodeURIComponent(listingId)}/pay`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    await refreshBootstrap();
+    return res;
+  };
+
+  const verifyListingPayment = async (recordId: string) => {
+    const res = await apiFetch<{
+      recordId?: string;
+      checkoutUrl?: string | null;
+      flow?: 'checkout' | 'softpay';
+      status: string;
+      delivered: boolean;
+      listing: Listing | null;
+      charged?: string;
+      netAmount?: string;
+      currency?: string;
+    }>(`/api/saspay/payments/${encodeURIComponent(recordId)}/verify`);
+    if (res.delivered || res.status === 'FAILED' || res.status === 'CANCELLED') {
+      await refreshBootstrap();
+    }
+    return res;
+  };
+
+  const confirmListingPaymentOtp = async (recordId: string, otp: string) => {
+    const res = await apiFetch<{
+      status: string;
+      delivered: boolean;
+      listing?: Listing | null;
+    }>(`/api/saspay/payments/${encodeURIComponent(recordId)}/confirm-otp`, {
+      method: 'POST',
+      body: JSON.stringify({ otp }),
+    });
+    if (res.delivered) {
+      await refreshBootstrap();
+    }
+    return res;
+  };
+
+  const retryListingPayment = async (recordId: string) => {
+    const res = await apiFetch<{
+      checkoutUrl: string | null;
+      saspayStatus: string;
+    }>(`/api/saspay/payments/${encodeURIComponent(recordId)}/retry`, {
+      method: 'POST',
+    });
+    await refreshBootstrap();
+    return res;
+  };
+
+  const checkAdminSasPayHealth = async () => {
+    return apiFetch<{
+      configured: boolean;
+      keyMode: 'sandbox' | 'live' | 'unconfigured';
+      webhookConfigured: boolean;
+      appUrl: string;
+      countriesOk: boolean;
+      countriesCount: number;
+      ratesOk: boolean;
+      ratesError: string | null;
+    }>('/api/admin/saspay/health');
+  };
+
   const rejectListing = async (id: string, reason: string) => {
     await apiFetch(`/api/listings/${encodeURIComponent(id)}/reject`, {
       method: 'POST',
@@ -1164,6 +1333,12 @@ export const MarketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setListingPriority,
         setListingDuration,
         uploadListingPaymentReceipt,
+        getSasPayConfig,
+        initiateListingPayment,
+        verifyListingPayment,
+        confirmListingPaymentOtp,
+        retryListingPayment,
+        checkAdminSasPayHealth,
         rejectListing,
         suspendListing,
         trackListingView,

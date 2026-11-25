@@ -24,10 +24,13 @@ import {
   FileText,
   CalendarClock,
   Star,
+  CreditCard,
+  ShieldCheck,
 } from 'lucide-react';
 import { useMarket } from '../context/MarketContext';
 import { LISTING_DURATIONS, Listing } from '../types';
 import { compressImageFile } from '../utils/imageCompression';
+import { PublicationPaymentModal } from './PublicationPaymentModal';
 
 interface VendorDashboardProps {
   onOpenPublishModal: () => void;
@@ -60,6 +63,8 @@ export const VendorDashboard: React.FC<VendorDashboardProps> = ({
   } = useMarket();
 
   const [uploadingReceiptId, setUploadingReceiptId] = useState<string | null>(null);
+  const [payingListing, setPayingListing] = useState<Listing | null>(null);
+  const [paymentSuccessBanner, setPaymentSuccessBanner] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<
     'all' | 'pending' | 'approved' | 'rejected' | 'orders' | 'purchases'
@@ -636,6 +641,58 @@ export const VendorDashboard: React.FC<VendorDashboardProps> = ({
         </button>
       </div>
 
+      {paymentSuccessBanner && (
+        <div className="p-4 bg-emerald-50 border border-emerald-300 rounded-2xl flex items-center justify-between gap-3 text-xs text-emerald-900">
+          <div className="flex items-center gap-2 font-bold">
+            <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0" />
+            <span>{paymentSuccessBanner}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setPaymentSuccessBanner(null)}
+            className="text-emerald-700 hover:text-emerald-950 font-bold shrink-0"
+          >
+            Fermer
+          </button>
+        </div>
+      )}
+
+      {/* Unpaid publications quick reminder */}
+      {(() => {
+        const unpaidListings = vendorListings.filter(
+          (l) => l.status !== 'approved' && l.publicationPaymentStatus !== 'paid'
+        );
+        if (unpaidListings.length === 0) return null;
+        return (
+          <div className="p-4 bg-gradient-to-r from-amber-50 via-amber-100/70 to-blue-50 border border-amber-300 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 text-xs">
+              <div className="w-9 h-9 rounded-xl bg-amber-400 text-blue-950 flex items-center justify-center shrink-0">
+                <CreditCard className="w-5 h-5" />
+              </div>
+              <div>
+                <p className="font-black text-slate-900 text-sm">
+                  {unpaidListings.length} publication{unpaidListings.length > 1 ? 's' : ''} à régler pour validation
+                </p>
+                <p className="text-slate-600">
+                  Réglez vos frais de publication avec SasPay (Wave, Orange Money, MTN, Moov ou Carte) pour transmettre automatiquement l’annonce à l’administrateur.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('all');
+                setPayingListing(unpaidListings[0]);
+              }}
+              className="px-4 py-2.5 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-500 hover:to-amber-600 text-blue-950 font-black rounded-xl text-xs shadow-md transition active:scale-95 flex items-center justify-center gap-1.5 shrink-0"
+            >
+              <CreditCard className="w-4 h-4" />
+              <span>Payer ma publication</span>
+            </button>
+          </div>
+        );
+      })()}
+
       {/* Tabs */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-xs space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
@@ -1031,6 +1088,30 @@ export const VendorDashboard: React.FC<VendorDashboardProps> = ({
                               </span>
                             </span>
                           )}
+                          {item.publicationPaymentStatus === 'paid' && (
+                            <span className="inline-flex items-center gap-1 bg-emerald-100 text-emerald-900 border border-emerald-300 px-1.5 py-0.5 rounded text-[10px] font-black">
+                              <ShieldCheck className="w-3 h-3 text-emerald-700" />
+                              <span>
+                                Payée via SasPay
+                                {item.publicationAmount
+                                  ? ` (${item.publicationAmount.toLocaleString('fr-FR')} F)`
+                                  : ''}
+                                {' • Transmise admin'}
+                              </span>
+                            </span>
+                          )}
+                          {item.publicationPaymentStatus === 'pending' && (
+                            <span className="inline-flex items-center gap-1 bg-amber-100 text-amber-900 border border-amber-300 px-1.5 py-0.5 rounded text-[10px] font-bold">
+                              <Clock className="w-3 h-3 text-amber-700" />
+                              <span>Paiement SasPay en attente</span>
+                            </span>
+                          )}
+                          {item.publicationPaymentStatus === 'failed' && (
+                            <span className="inline-flex items-center gap-1 bg-red-100 text-red-800 border border-red-200 px-1.5 py-0.5 rounded text-[10px] font-bold">
+                              <AlertCircle className="w-3 h-3" />
+                              <span>Paiement échoué</span>
+                            </span>
+                          )}
                           {item.paymentReceiptUrl && (
                             <span className="inline-flex items-center gap-1 bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded text-[10px] font-bold">
                               <CheckCircle2 className="w-3 h-3" />
@@ -1078,41 +1159,73 @@ export const VendorDashboard: React.FC<VendorDashboardProps> = ({
                     </div>
                   </div>
 
-                  {/* Seller Payment Receipt Upload + Send to Admin WhatsApp */}
+                  {/* Publication Payment (SasPay) + Receipt Upload + WhatsApp Admin */}
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                    className="pt-2.5 border-t border-slate-100 space-y-2 text-[11px]"
                   >
-                    <label className="px-2.5 py-1.5 bg-slate-100 hover:bg-blue-50 border border-slate-200 hover:border-blue-300 text-slate-800 rounded-xl font-bold flex items-center gap-1.5 cursor-pointer transition">
-                      {uploadingReceiptId === item.id ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-700" />
-                      ) : (
-                        <FileText className="w-3.5 h-3.5 text-blue-700" />
-                      )}
-                      <span>
-                        {uploadingReceiptId === item.id
-                          ? 'Enregistrement...'
-                          : item.paymentReceiptUrl
-                            ? 'Changer capture reçu'
-                            : 'Joindre reçu paiement'}
-                      </span>
-                      <input
-                        type="file"
-                        accept="image/*,application/pdf,.pdf"
-                        onChange={(e) => void handleReceiptUpload(item.id, e)}
-                        className="hidden"
-                      />
-                    </label>
+                    {item.publicationPaymentStatus === 'paid' ? (
+                      <div className="px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between gap-2 text-emerald-900">
+                        <div className="flex items-center gap-1.5 font-bold">
+                          <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                          <span>
+                            Publication payée & transmise à l’administrateur
+                            {item.publicationPlanDays ? ` (${item.publicationPlanDays}j)` : ''}
+                          </span>
+                        </div>
+                        {item.publicationPaymentRef && (
+                          <span className="font-mono text-[10px] text-emerald-700 shrink-0">
+                            {item.publicationPaymentRef}
+                          </span>
+                        )}
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setPayingListing(item)}
+                        className="w-full py-2.5 px-3 bg-gradient-to-r from-amber-400 via-amber-500 to-amber-400 hover:from-amber-500 hover:to-amber-600 text-blue-950 font-black rounded-xl text-xs shadow-sm transition active:scale-[0.99] flex items-center justify-center gap-2"
+                      >
+                        <CreditCard className="w-4 h-4" />
+                        <span>
+                          {item.publicationPaymentStatus === 'pending'
+                            ? 'Finaliser / Vérifier mon paiement SasPay'
+                            : 'Payer ma publication (SasPay)'}
+                        </span>
+                      </button>
+                    )}
 
-                    <a
-                      href={adminWaHref}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold flex items-center gap-1.5 shadow-xs transition"
-                    >
-                      <MessageCircle className="w-3.5 h-3.5" />
-                      <span>Envoyer reçu WhatsApp Admin</span>
-                    </a>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="px-2.5 py-1.5 bg-slate-100 hover:bg-blue-50 border border-slate-200 hover:border-blue-300 text-slate-800 rounded-xl font-bold flex items-center gap-1.5 cursor-pointer transition">
+                        {uploadingReceiptId === item.id ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-700" />
+                        ) : (
+                          <FileText className="w-3.5 h-3.5 text-blue-700" />
+                        )}
+                        <span>
+                          {uploadingReceiptId === item.id
+                            ? 'Enregistrement...'
+                            : item.paymentReceiptUrl
+                              ? 'Changer capture reçu'
+                              : 'Joindre reçu paiement'}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/*,application/pdf,.pdf"
+                          onChange={(e) => void handleReceiptUpload(item.id, e)}
+                          className="hidden"
+                        />
+                      </label>
+
+                      <a
+                        href={adminWaHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold flex items-center gap-1.5 shadow-xs transition"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>Envoyer reçu WhatsApp Admin</span>
+                      </a>
+                    </div>
                   </div>
                 </div>
               );
@@ -1120,6 +1233,23 @@ export const VendorDashboard: React.FC<VendorDashboardProps> = ({
           </div>
         )}
       </div>
+
+      {payingListing && (
+        <PublicationPaymentModal
+          listing={payingListing}
+          initialRecordId={
+            payingListing.publicationPaymentStatus === 'pending'
+              ? payingListing.publicationPaymentId || null
+              : null
+          }
+          onClose={() => setPayingListing(null)}
+          onPaid={() => {
+            setPaymentSuccessBanner(
+              `Paiement SasPay confirmé pour "${payingListing.title}" ! Votre annonce a été transmise à l’administrateur pour validation.`
+            );
+          }}
+        />
+      )}
     </div>
   );
 };

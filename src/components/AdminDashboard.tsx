@@ -35,6 +35,8 @@ import {
   CalendarClock,
   Receipt,
   MessageCircle,
+  CreditCard,
+  Copy,
 } from 'lucide-react';
 import { useMarket } from '../context/MarketContext';
 import { INITIAL_PROMO_BANNERS } from '../data/initialData';
@@ -80,6 +82,7 @@ export const AdminDashboard: React.FC = () => {
     isAdminAuthorized,
     seedFirestoreData,
     isDbSeeded,
+    checkAdminSasPayHealth,
   } = useMarket();
 
   const [userRoleFilter, setUserRoleFilter] = useState<'all' | 'seller' | 'buyer' | 'admin'>('all');
@@ -131,8 +134,20 @@ export const AdminDashboard: React.FC = () => {
 
   // Search & Filter state
   const [searchModQuery, setSearchModQuery] = useState('');
-  const [modFilter, setModFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('pending');
+  const [modFilter, setModFilter] = useState<'all' | 'pending' | 'paid_pending' | 'approved' | 'rejected'>('pending');
   const [rejectReasonInput, setRejectReasonInput] = useState<{ [id: string]: string }>({});
+  const [saspayHealth, setSaspayHealth] = useState<{
+    configured: boolean;
+    keyMode: 'sandbox' | 'live' | 'unconfigured';
+    webhookConfigured: boolean;
+    appUrl: string;
+    countriesOk: boolean;
+    countriesCount: number;
+    ratesOk: boolean;
+    ratesError: string | null;
+  } | null>(null);
+  const [isCheckingSasPay, setIsCheckingSasPay] = useState(false);
+  const [saspayHealthError, setSaspayHealthError] = useState<string | null>(null);
 
   // New City / Neighborhood Form
   const [newCityName, setNewCityName] = useState('');
@@ -233,6 +248,9 @@ export const AdminDashboard: React.FC = () => {
   const totalListings = listings.length;
   const approvedCount = listings.filter(l => l.status === 'approved').length;
   const pendingCount = listings.filter(l => l.status === 'pending').length;
+  const paidPendingCount = listings.filter(
+    l => l.status === 'pending' && l.publicationPaymentStatus === 'paid'
+  ).length;
   const rejectedCount = listings.filter(l => l.status === 'rejected' || l.status === 'suspended').length;
   const totalTransactionsCount = transactions.length;
   const totalVolumeFCFA = transactions.reduce((acc, t) => acc + t.totalAmount, 0);
@@ -311,6 +329,12 @@ export const AdminDashboard: React.FC = () => {
   // Filter listings for moderation
   const filteredModerationListings = listings.filter(l => {
     if (modFilter === 'pending' && l.status !== 'pending') return false;
+    if (
+      modFilter === 'paid_pending' &&
+      !(l.status === 'pending' && l.publicationPaymentStatus === 'paid')
+    ) {
+      return false;
+    }
     if (modFilter === 'approved' && l.status !== 'approved') return false;
     if (modFilter === 'rejected' && (l.status !== 'rejected' && l.status !== 'suspended')) return false;
     if (searchModQuery) {
@@ -787,7 +811,7 @@ export const AdminDashboard: React.FC = () => {
               </div>
 
               {/* Filters */}
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   onClick={() => setModFilter('pending')}
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
@@ -795,6 +819,17 @@ export const AdminDashboard: React.FC = () => {
                   }`}
                 >
                   En attente ({pendingCount})
+                </button>
+                <button
+                  onClick={() => setModFilter('paid_pending')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1 ${
+                    modFilter === 'paid_pending'
+                      ? 'bg-blue-900 text-white'
+                      : 'bg-emerald-50 text-emerald-900 border border-emerald-200'
+                  }`}
+                >
+                  <CreditCard className="w-3.5 h-3.5" />
+                  <span>Payées à valider ({paidPendingCount})</span>
                 </button>
                 <button
                   onClick={() => setModFilter('approved')}
@@ -914,6 +949,51 @@ export const AdminDashboard: React.FC = () => {
                             Vendeur : <strong>{listing.sellerName}</strong> • Tél: {listing.sellerPhone} • WA: {listing.sellerWhatsApp}
                           </div>
 
+                          {listing.publicationPaymentStatus === 'paid' && (
+                            <div className="mt-2 p-2.5 bg-blue-50 border border-blue-200 rounded-xl max-w-xl space-y-1 text-xs">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-black text-blue-950 flex items-center gap-1.5">
+                                  <CreditCard className="w-4 h-4 text-emerald-600" />
+                                  <span>✓ Publication payée via SasPay — Transmise pour validation</span>
+                                </span>
+                                {listing.publicationPaymentRef && (
+                                  <span className="font-mono text-[10px] bg-white px-2 py-0.5 rounded border border-blue-200 text-blue-900 font-bold">
+                                    {listing.publicationPaymentRef}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-blue-900 flex flex-wrap gap-x-3 gap-y-0.5">
+                                {typeof listing.publicationAmount === 'number' && (
+                                  <span>
+                                    Montant : <strong>{listing.publicationAmount.toLocaleString('fr-FR')} FCFA</strong>
+                                  </span>
+                                )}
+                                {listing.publicationPlanDays && (
+                                  <span>
+                                    Formule : <strong>{listing.publicationPlanDays} jours</strong>
+                                  </span>
+                                )}
+                                {listing.publicationNetAmount && (
+                                  <span>
+                                    Net marchand : <strong>{listing.publicationNetAmount} FCFA</strong>
+                                  </span>
+                                )}
+                                {listing.publicationPaidAt && (
+                                  <span>
+                                    Payée le {new Date(listing.publicationPaidAt).toLocaleString('fr-FR')}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          )}
+
+                          {listing.publicationPaymentStatus === 'pending' && (
+                            <div className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 bg-amber-50 border border-amber-200 text-amber-900 rounded-lg text-[11px] font-bold">
+                              <Clock className="w-3.5 h-3.5 text-amber-600" />
+                              <span>Paiement SasPay en attente de confirmation</span>
+                            </div>
+                          )}
+
                           {listing.paymentReceiptUrl && (
                             <div className="mt-2 p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl flex flex-wrap items-center justify-between gap-2 max-w-xl">
                               <div className="flex items-center gap-2 min-w-0">
@@ -1024,7 +1104,7 @@ export const AdminDashboard: React.FC = () => {
                           <button
                             onClick={() =>
                               approveListing(listing.id, {
-                                durationDays: listing.durationDays ?? null,
+                                durationDays: listing.durationDays ?? listing.publicationPlanDays ?? null,
                                 isPriority: listing.isPriority,
                               })
                             }
@@ -2144,6 +2224,109 @@ export const AdminDashboard: React.FC = () => {
                     Enregistrer le numéro WhatsApp
                   </button>
                 </div>
+              </div>
+
+              {/* Question 5: SasPay Gateway Verification & Webhook Setup */}
+              <div className="space-y-3 pt-4 border-t border-slate-100">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <label className="font-bold text-slate-800 text-sm flex items-center gap-1.5">
+                      <CreditCard className="w-4 h-4 text-blue-700" />
+                      <span>5. Passerelle Paiement Publications SasPay & Webhook</span>
+                    </label>
+                    <p className="text-slate-500">
+                      Vérifiez la configuration serveur (<code className="bg-slate-100 px-1 rounded">SASPAY_API_KEY</code> &amp; <code className="bg-slate-100 px-1 rounded">SASPAY_WEBHOOK_SECRET</code>) sans exposer de clés.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={isCheckingSasPay}
+                    onClick={async () => {
+                      setIsCheckingSasPay(true);
+                      setSaspayHealthError(null);
+                      try {
+                        const result = await checkAdminSasPayHealth();
+                        setSaspayHealth(result);
+                      } catch (err) {
+                        setSaspayHealthError(
+                          err instanceof Error ? err.message : 'Erreur lors de la vérification SasPay'
+                        );
+                      } finally {
+                        setIsCheckingSasPay(false);
+                      }
+                    }}
+                    className="px-4 py-2 bg-blue-900 hover:bg-blue-950 disabled:opacity-60 text-white font-bold rounded-xl transition flex items-center gap-1.5 shrink-0"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isCheckingSasPay ? 'animate-spin' : ''}`} />
+                    <span>{isCheckingSasPay ? 'Vérification...' : 'Tester la connexion SasPay'}</span>
+                  </button>
+                </div>
+
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="text-[10px] font-bold text-slate-500 uppercase block">
+                      URL Webhook à configurer dans votre tableau de bord SasPay
+                    </span>
+                    <code className="font-mono text-xs text-blue-900 break-all">
+                      {`${window.location.origin}/api/webhooks/saspay`}
+                    </code>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(`${window.location.origin}/api/webhooks/saspay`);
+                      setDbActionMessage({
+                        type: 'ok',
+                        text: 'URL Webhook SasPay copiée dans le presse-papier.',
+                      });
+                    }}
+                    className="px-3 py-1.5 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg font-bold text-slate-800 flex items-center gap-1 shrink-0"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Copier URL</span>
+                  </button>
+                </div>
+
+                {saspayHealthError && (
+                  <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 font-semibold">
+                    {saspayHealthError}
+                  </div>
+                )}
+
+                {saspayHealth && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                    <div className={`p-3 rounded-xl border ${saspayHealth.configured ? 'bg-emerald-50 border-emerald-200' : 'bg-amber-50 border-amber-200'}`}>
+                      <div className="text-[10px] uppercase font-bold text-slate-500">Clé API SasPay</div>
+                      <div className="font-black text-slate-900 mt-0.5">
+                        {saspayHealth.configured
+                          ? `Active (${saspayHealth.keyMode === 'live' ? 'Production Live' : 'Sandbox Test'})`
+                          : 'Non configurée'}
+                      </div>
+                    </div>
+
+                    <div className={`p-3 rounded-xl border ${saspayHealth.webhookConfigured ? 'bg-emerald-50 border-emerald-200' : 'bg-amber-50 border-amber-200'}`}>
+                      <div className="text-[10px] uppercase font-bold text-slate-500">Secret Webhook HMAC</div>
+                      <div className="font-black text-slate-900 mt-0.5">
+                        {saspayHealth.webhookConfigured ? 'Configuré' : 'Non configuré'}
+                      </div>
+                    </div>
+
+                    <div className={`p-3 rounded-xl border ${saspayHealth.countriesOk ? 'bg-emerald-50 border-emerald-200' : 'bg-slate-50 border-slate-200'}`}>
+                      <div className="text-[10px] uppercase font-bold text-slate-500">API /countries/</div>
+                      <div className="font-black text-slate-900 mt-0.5">
+                        {saspayHealth.countriesOk ? `OK (${saspayHealth.countriesCount} pays)` : 'Non joignable'}
+                      </div>
+                    </div>
+
+                    <div className={`p-3 rounded-xl border ${saspayHealth.ratesOk ? 'bg-emerald-50 border-emerald-200' : 'bg-slate-50 border-slate-200'}`}>
+                      <div className="text-[10px] uppercase font-bold text-slate-500">API /pricing/my-rates/</div>
+                      <div className="font-black text-slate-900 mt-0.5">
+                        {saspayHealth.ratesOk ? 'OK (Tarifs actifs)' : saspayHealth.ratesError || 'Non vérifié'}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Reset seed data button */}

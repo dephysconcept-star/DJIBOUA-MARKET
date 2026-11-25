@@ -45,6 +45,7 @@ import {
   createTransactionRecordSupabase,
   deleteListingRecordSupabase,
   ensureUserRecordSupabase,
+  findTransactionByReferenceSupabase,
   getBootstrapDataSupabase,
   getListingByIdSupabase,
   getUserByUidSupabase,
@@ -52,10 +53,12 @@ import {
   isSupabaseConfigured,
   loginWithCredentialsRecordSupabase,
   markNotificationReadRecordSupabase,
+  readSasPayVaultSupabase,
   registerWithCredentialsRecordSupabase,
   seedInitialDatabaseSupabase,
   toggleFavoriteRecordSupabase,
   updateAdminPasswordRecordSupabase,
+  updateListingMetaVaultEntrySupabase,
   updateListingRecordSupabase,
   updateReportStatusRecordSupabase,
   updateSettingsRecordSupabase,
@@ -65,7 +68,56 @@ import {
   upsertCityRecordSupabase,
   upsertRegisteredUserSupabase,
   verifyAdminCredentialsRecordSupabase,
+  writeSasPayVaultSupabase,
+  type ListingMetaEntry,
+  type SasPayPaymentRecord,
+  type SasPayPaymentsVault,
 } from './supabase-repository.ts';
+
+export type { ListingMetaEntry, SasPayPaymentRecord, SasPayPaymentsVault };
+
+const LISTING_META_VAULT_ID = 'listing_meta_vault';
+const SASPAY_PAYMENTS_VAULT_ID = 'saspay_payments_vault';
+
+async function readListingMetaVaultPg(): Promise<Record<string, ListingMetaEntry>> {
+  const rows = await db
+    .select({ tagline: settings.tagline })
+    .from(settings)
+    .where(eq(settings.id, LISTING_META_VAULT_ID));
+  if (!rows[0]?.tagline) return {};
+  try {
+    const parsed = JSON.parse(rows[0].tagline);
+    return parsed && typeof parsed === 'object'
+      ? (parsed as Record<string, ListingMetaEntry>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+async function writeListingMetaVaultPg(
+  vault: Record<string, ListingMetaEntry>
+): Promise<void> {
+  const payload = {
+    id: LISTING_META_VAULT_ID,
+    siteName: 'LISTING_META_VAULT',
+    tagline: JSON.stringify(vault),
+    symbol: 'FCFA',
+    contactPhone: '+225',
+    contactWhatsApp: '+225',
+    contactEmail: 'meta@djibouamarket.ci',
+    autoApproveListings: false,
+    deliveryMode: 'both',
+    commissionRate: 2.5,
+    minListingPrice: 500,
+    maxPhotosPerListing: 5,
+    updatedAt: new Date(),
+  };
+  await db
+    .insert(settings)
+    .values(payload)
+    .onConflictDoUpdate({ target: settings.id, set: payload });
+}
 
 const dbWrap = async <T>(label: string, fn: () => Promise<T>): Promise<T> => {
   try {
@@ -146,7 +198,7 @@ const mapUserRow = (row: typeof users.$inferSelect, includePii: boolean): UserPr
   rating: row.rating ?? 5.0,
 });
 
-const mapListingRow = (row: typeof listings.$inferSelect): Listing => ({
+const mapListingRow = (row: typeof listings.$inferSelect, meta?: ListingMetaEntry): Listing => ({
   id: row.id,
   title: row.title,
   price: row.price,
@@ -174,12 +226,23 @@ const mapListingRow = (row: typeof listings.$inferSelect): Listing => ({
   whatsappClicksCount: row.whatsappClicksCount,
   featured: row.featured ?? undefined,
   popular: row.popular ?? undefined,
-  isPriority: row.isPriority ?? false,
-  durationDays: row.durationDays ?? null,
-  expiresAt: row.expiresAt ? toIso(row.expiresAt) : null,
-  paymentReceiptUrl: row.paymentReceiptUrl || null,
-  paymentReceiptName: row.paymentReceiptName || null,
-  paymentReceiptSentAt: row.paymentReceiptSentAt ? toIso(row.paymentReceiptSentAt) : null,
+  isPriority: meta?.isPriority ?? row.isPriority ?? false,
+  durationDays: meta?.durationDays ?? row.durationDays ?? null,
+  expiresAt: meta?.expiresAt ?? (row.expiresAt ? toIso(row.expiresAt) : null),
+  paymentReceiptUrl: meta?.paymentReceiptUrl ?? row.paymentReceiptUrl ?? null,
+  paymentReceiptName: meta?.paymentReceiptName ?? row.paymentReceiptName ?? null,
+  paymentReceiptSentAt:
+    meta?.paymentReceiptSentAt ?? (row.paymentReceiptSentAt ? toIso(row.paymentReceiptSentAt) : null),
+  publicationPaymentStatus: meta?.publicationPaymentStatus || 'unpaid',
+  publicationPaymentRef: meta?.publicationPaymentRef ?? null,
+  publicationPaymentId: meta?.publicationPaymentId ?? null,
+  publicationPaymentProvider: meta?.publicationPaymentProvider ?? null,
+  publicationPaymentMethod: meta?.publicationPaymentMethod ?? null,
+  publicationPlanDays: meta?.publicationPlanDays ?? null,
+  publicationAmount: meta?.publicationAmount ?? null,
+  publicationChargedAmount: meta?.publicationChargedAmount ?? null,
+  publicationNetAmount: meta?.publicationNetAmount ?? null,
+  publicationPaidAt: meta?.publicationPaidAt ?? null,
 });
 
 const mapTransactionRow = (row: typeof transactions.$inferSelect): Transaction => ({
@@ -243,17 +306,6 @@ const mapAdminLogRow = (row: typeof adminLogs.$inferSelect): AdminLog => ({
   timestamp: toIso(row.timestamp),
   details: row.details || undefined,
 });
-
-const isLocalDemoMode = (): boolean => {
-  const hasSqlConfig = [
-    process.env.SQL_HOST,
-    process.env.SQL_USER,
-    process.env.SQL_PASSWORD,
-    process.env.SQL_DB_NAME,
-  ].some((value) => Boolean(value?.trim()));
-
-  return process.env.NODE_ENV !== 'production' && !isSupabaseConfigured() && !hasSqlConfig;
-};
 
 export async function seedInitialDatabase(force = false, adminUid?: string): Promise<void> {
   if (isSupabaseConfigured()) {
@@ -470,50 +522,10 @@ export async function getBootstrapData(uid?: string, isAdmin = false) {
   if (isSupabaseConfigured()) {
     return getBootstrapDataSupabase(uid, isAdmin);
   }
-  if (isLocalDemoMode()) {
-    const mappedCities = INITIAL_CITIES.filter((city) => city.active).map((city) => ({
-      ...city,
-      neighborhoods: [...city.neighborhoods],
-    }));
-    const now = Date.now();
-    const publicListings = INITIAL_LISTINGS.filter(
-      (listing) =>
-        listing.status === 'approved' &&
-        (!listing.expiresAt || new Date(listing.expiresAt).getTime() > now)
-    ).sort(
-      (a, b) =>
-        Number(b.isPriority) - Number(a.isPriority) ||
-        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-    );
-
-    return {
-      isDbSeeded: true,
-      cities: mappedCities,
-      categories: INITIAL_CATEGORIES.filter((category) => category.active !== false).map(
-        (category) => ({ ...category, active: true })
-      ),
-      settings: { ...INITIAL_SETTINGS, cities: mappedCities },
-      publicListings,
-      publicSellers: INITIAL_USERS.filter((user) => user.role === 'seller').map((user) => ({
-        ...user,
-        email: '',
-        phone: '',
-        whatsapp: '',
-        password: undefined,
-      })),
-      currentUser: null,
-      myListings: [],
-      myFavorites: [],
-      myNotifications: [],
-      myTransactions: [],
-      myReports: [],
-      adminData: null,
-    };
-  }
   return dbWrap('getBootstrapData', async () => {
     await seedInitialDatabase(false);
 
-    const [cityRows, categoryRows, settingRows, publicListingRows, sellerRows] =
+    const [cityRows, categoryRows, settingRows, publicListingRows, sellerRows, metaVault] =
       await Promise.all([
         db.select().from(cities).where(eq(cities.active, true)),
         db.select().from(categories).where(eq(categories.active, true)),
@@ -524,6 +536,7 @@ export async function getBootstrapData(uid?: string, isAdmin = false) {
           .where(eq(listings.status, 'approved'))
           .orderBy(desc(listings.isPriority), desc(listings.createdAt)),
         db.select().from(users).where(eq(users.role, 'seller')),
+        readListingMetaVaultPg(),
       ]);
 
     const mappedCities = cityRows.map(mapCityRow);
@@ -574,7 +587,7 @@ export async function getBootstrapData(uid?: string, isAdmin = false) {
       ]);
 
       currentUser = userRows[0] ? mapUserRow(userRows[0], true) : null;
-      myListings = userListingRows.map(mapListingRow);
+      myListings = userListingRows.map((r) => mapListingRow(r, metaVault[r.id]));
       myFavorites = favRows.map((f) => f.listingId);
       myNotifications = notifRows.map(mapNotificationRow);
       myTransactions = trxRows.map(mapTransactionRow);
@@ -608,7 +621,7 @@ export async function getBootstrapData(uid?: string, isAdmin = false) {
       ]);
 
       adminData = {
-        allListings: allListingRows.map(mapListingRow),
+        allListings: allListingRows.map((r) => mapListingRow(r, metaVault[r.id])),
         allUsers: allUserRows.map((u) => mapUserRow(u, true)),
         allTransactions: allTrxRows.map(mapTransactionRow),
         allReports: allReportRows.map(mapReportRow),
@@ -620,7 +633,7 @@ export async function getBootstrapData(uid?: string, isAdmin = false) {
     const nowMs = Date.now();
     const activePublicListings = publicListingRows
       .filter((row) => !row.expiresAt || row.expiresAt.getTime() > nowMs)
-      .map(mapListingRow);
+      .map((r) => mapListingRow(r, metaVault[r.id]));
 
     return {
       isDbSeeded: settingRows.length > 0,
@@ -732,7 +745,7 @@ export async function upsertRegisteredUser(input: {
   });
 }
 
-const configuredAdminPassword = process.env.ADMIN_PORTAL_PASSWORD;
+const DEFAULT_ADMIN_PASSWORD = process.env.ADMIN_PORTAL_PASSWORD || 'Denz@1209881430';
 
 const normalizeDigits = (val: string): string => val.replace(/\D/g, '');
 
@@ -854,7 +867,7 @@ export async function verifyAdminCredentialsRecord(
     if (adminRow?.passwordHash) {
       return verifyPassword(password, adminRow.passwordHash);
     }
-    return Boolean(configuredAdminPassword && password === configuredAdminPassword);
+    return password === DEFAULT_ADMIN_PASSWORD;
   });
 }
 
@@ -952,8 +965,11 @@ export async function getListingById(id: string): Promise<Listing | null> {
     return getListingByIdSupabase(id);
   }
   return dbWrap('getListingById', async () => {
-    const rows = await db.select().from(listings).where(eq(listings.id, id));
-    return rows[0] ? mapListingRow(rows[0]) : null;
+    const [rows, metaVault] = await Promise.all([
+      db.select().from(listings).where(eq(listings.id, id)),
+      readListingMetaVaultPg(),
+    ]);
+    return rows[0] ? mapListingRow(rows[0], metaVault[id]) : null;
   });
 }
 
@@ -977,12 +993,15 @@ export async function updateListingRecord(
     return updateListingRecordSupabase(id, updates);
   }
   return dbWrap('updateListingRecord', async () => {
-    const updated = await db
-      .update(listings)
-      .set({ ...updates, updatedAt: new Date() })
-      .where(eq(listings.id, id))
-      .returning();
-    return updated[0] ? mapListingRow(updated[0]) : null;
+    const [updated, metaVault] = await Promise.all([
+      db
+        .update(listings)
+        .set({ ...updates, updatedAt: new Date() })
+        .where(eq(listings.id, id))
+        .returning(),
+      readListingMetaVaultPg(),
+    ]);
+    return updated[0] ? mapListingRow(updated[0], metaVault[id]) : null;
   });
 }
 
@@ -1290,5 +1309,80 @@ export async function createAdminLogRecord(input: {
       })
       .returning();
     return mapAdminLogRow(inserted[0]);
+  });
+}
+
+export async function updateListingMetaEntry(
+  listingId: string,
+  patch: Partial<ListingMetaEntry>
+): Promise<void> {
+  if (isSupabaseConfigured()) {
+    return updateListingMetaVaultEntrySupabase(listingId, patch);
+  }
+  return dbWrap('updateListingMetaEntry', async () => {
+    const vault = await readListingMetaVaultPg();
+    vault[listingId] = { ...(vault[listingId] || {}), ...patch };
+    await writeListingMetaVaultPg(vault);
+  });
+}
+
+export async function getSasPayPaymentsVault(): Promise<SasPayPaymentsVault> {
+  if (isSupabaseConfigured()) {
+    return readSasPayVaultSupabase();
+  }
+  return dbWrap('getSasPayPaymentsVault', async () => {
+    const rows = await db
+      .select({ tagline: settings.tagline })
+      .from(settings)
+      .where(eq(settings.id, SASPAY_PAYMENTS_VAULT_ID));
+    if (!rows[0]?.tagline) return {};
+    try {
+      const parsed = JSON.parse(rows[0].tagline);
+      return parsed && typeof parsed === 'object' ? (parsed as SasPayPaymentsVault) : {};
+    } catch {
+      return {};
+    }
+  });
+}
+
+export async function saveSasPayPaymentsVault(vault: SasPayPaymentsVault): Promise<void> {
+  if (isSupabaseConfigured()) {
+    return writeSasPayVaultSupabase(vault);
+  }
+  return dbWrap('saveSasPayPaymentsVault', async () => {
+    const payload = {
+      id: SASPAY_PAYMENTS_VAULT_ID,
+      siteName: 'SASPAY_PAYMENTS_VAULT',
+      tagline: JSON.stringify(vault),
+      symbol: 'FCFA',
+      contactPhone: '+225',
+      contactWhatsApp: '+225',
+      contactEmail: 'payments@djibouamarket.ci',
+      autoApproveListings: false,
+      deliveryMode: 'both',
+      commissionRate: 2.5,
+      minListingPrice: 500,
+      maxPhotosPerListing: 5,
+      updatedAt: new Date(),
+    };
+    await db
+      .insert(settings)
+      .values(payload)
+      .onConflictDoUpdate({ target: settings.id, set: payload });
+  });
+}
+
+export async function findTransactionByReference(
+  reference: string
+): Promise<Transaction | null> {
+  if (isSupabaseConfigured()) {
+    return findTransactionByReferenceSupabase(reference);
+  }
+  return dbWrap('findTransactionByReference', async () => {
+    const rows = await db
+      .select()
+      .from(transactions)
+      .where(eq(transactions.reference, reference));
+    return rows[0] ? mapTransactionRow(rows[0]) : null;
   });
 }

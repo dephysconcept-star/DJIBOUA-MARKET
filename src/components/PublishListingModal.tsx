@@ -14,6 +14,7 @@ import {
   MessageCircle,
   Share2,
   CheckCircle2,
+  CreditCard,
 } from 'lucide-react';
 import { useMarket } from '../context/MarketContext';
 import { Listing, ListingCondition } from '../types';
@@ -22,6 +23,7 @@ import { compressImageFile } from '../utils/imageCompression';
 interface PublishListingModalProps {
   onClose: () => void;
   onSuccess: () => void;
+  onPayListing?: (listing: Listing) => void;
 }
 
 const PHOTO_PRESETS = [
@@ -76,6 +78,7 @@ const readFileAsDataUrl = (file: File): Promise<string> =>
 export const PublishListingModal: React.FC<PublishListingModalProps> = ({
   onClose,
   onSuccess,
+  onPayListing,
 }) => {
   const {
     categories,
@@ -811,6 +814,29 @@ export const PublishListingModal: React.FC<PublishListingModalProps> = ({
               </div>
             </div>
 
+            {/* Immediate SasPay online payment CTA */}
+            {onPayListing && (
+              <div className="p-4 bg-gradient-to-r from-blue-950 via-blue-900 to-slate-900 text-white rounded-2xl border border-amber-400/50 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1 text-xs">
+                  <div className="font-black text-amber-300 flex items-center gap-1.5 text-sm">
+                    <CreditCard className="w-4 h-4" />
+                    <span>Régler en ligne avec SasPay (Recommandé)</span>
+                  </div>
+                  <p className="text-blue-100 leading-relaxed">
+                    Payez votre formule de publication par Mobile Money (Wave, Orange, MTN, Moov) ou Carte : votre annonce est immédiatement transmise à l’administrateur pour validation.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onPayListing(createdListing)}
+                  className="px-4 py-2.5 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-500 hover:to-amber-600 text-blue-950 font-black rounded-xl text-xs shadow-lg transition active:scale-95 flex items-center justify-center gap-1.5 shrink-0"
+                >
+                  <CreditCard className="w-4 h-4" />
+                  <span>Payer ma publication</span>
+                </button>
+              </div>
+            )}
+
             {/* File / Photo Capture Selection */}
             <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl space-y-3">
               <div className="text-xs font-bold text-slate-800 uppercase tracking-wider">
@@ -964,3 +990,4 @@ export const PublishListingModal: React.FC<PublishListingModalProps> = ({
     </div>
   );
 };
+

@@ -45,7 +45,31 @@ export interface Listing {
   paymentReceiptUrl?: string | null;
   paymentReceiptName?: string | null;
   paymentReceiptSentAt?: string | null;
+  publicationPaymentStatus?: 'unpaid' | 'pending' | 'paid' | 'failed';
+  publicationPaymentRef?: string | null;
+  publicationPaymentId?: string | null;
+  publicationPaymentProvider?: 'saspay' | 'manual_receipt' | null;
+  publicationPaymentMethod?: string | null;
+  publicationPlanDays?: number | null;
+  publicationAmount?: number | null;
+  publicationChargedAmount?: string | null;
+  publicationNetAmount?: string | null;
+  publicationPaidAt?: string | null;
 }
+
+export interface PublicationPlan {
+  days: number;
+  label: string;
+  amount: number;
+  description: string;
+}
+
+export const PUBLICATION_PLANS: PublicationPlan[] = [
+  { days: 7, label: '1 semaine', amount: 1000, description: 'Visibilité standard pendant 7 jours' },
+  { days: 14, label: '2 semaines', amount: 1800, description: 'Visibilité prolongée pendant 14 jours' },
+  { days: 21, label: '3 semaines', amount: 2500, description: 'Visibilité étendue pendant 21 jours' },
+  { days: 30, label: '1 mois', amount: 3000, description: 'Visibilité maximale pendant 30 jours' },
+];
 
 export const LISTING_DURATIONS: { days: number; label: string }[] = [
   { days: 7, label: '1 semaine' },
@@ -85,6 +109,7 @@ export interface UserProfile {
 }
 
 export type PaymentMethod = 
+  | 'saspay'
   | 'wave' 
   | 'orange_money' 
   | 'mtn_momo' 

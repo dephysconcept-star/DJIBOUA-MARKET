@@ -11,7 +11,6 @@ import {
   Calendar, 
   Tag, 
   CheckCircle2, 
-  ShoppingBag, 
   ChevronLeft, 
   ChevronRight,
   Truck
@@ -30,7 +29,6 @@ export const ListingDetailModal: React.FC<ListingDetailModalProps> = ({
   listing,
   onClose,
   onOpenReport,
-  onOpenCheckout,
 }) => {
   const { 
     isFavorite, 
@@ -309,15 +307,6 @@ export const ListingDetailModal: React.FC<ListingDetailModalProps> = ({
                   <span>WhatsApp direct</span>
                 </button>
               </div>
-
-              {/* Electronic Mobile Money Payment */}
-              <button
-                onClick={() => onOpenCheckout(listing)}
-                className="w-full py-3 px-4 bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 hover:from-amber-600 hover:to-amber-500 text-blue-950 font-black rounded-xl text-sm flex items-center justify-center gap-2 shadow-lg shadow-amber-500/20 active:scale-95 transition-all"
-              >
-                <ShoppingBag className="w-4 h-4" />
-                <span>Acheter avec Paiement Sécurisé (Mobile Money)</span>
-              </button>
 
               {/* Bottom utilities */}
               <div className="flex items-center justify-between pt-1 text-[11px] text-slate-400 px-1">
