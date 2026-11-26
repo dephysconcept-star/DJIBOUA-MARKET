@@ -17,6 +17,7 @@ import {
 import { useMarket } from '../context/MarketContext';
 import { LokodaLogo } from './LokodaLogo';
 import { PromoBannerCarousel } from './PromoBannerCarousel';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface NavbarProps {
   onOpenPublishModal: () => void;
@@ -94,6 +95,9 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {/* Install Android / Smartphone App (PWA) */}
+            <PWAInstallButton />
+
             {/* Device Mode Switch: Web vs Android */}
             <button
               onClick={() => setDeviceMode(deviceMode === 'web' ? 'android' : 'web')}
